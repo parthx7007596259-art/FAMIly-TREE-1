@@ -1,0 +1,202 @@
+familytree.py
+
+Simple, single-file Family Tree CLI you can copy-paste and run.
+
+- Paste this into a file named 'familytree.py'.
+- Run: python3 familytree.py
+- No external libraries. Beginner-friendly and well commented.
+"""
+
+# List of relations (text and internal direction meaning)
+RELATIONS = [
+    ("Child", "child_of_selected"),
+    ("Father", "parent_of_selected"),
+    ("Mother", "parent_of_selected"),
+    ("Spouse", "neutral"),
+    ("Sibling", "neutral"),
+    ("Uncle/Aunt", "neutral"),
+    ("Cousin", "neutral"),
+    ("Grandparent", "parent_of_selected"),
+    ("Grandchild", "child_of_selected"),
+    ("Other", "neutral"),
+]
+
+class FamilyMember:
+    """Represents one person in the family tree."""
+    def __init__(self, id_, name, relation, related_to_id):
+        # Unique id for selection and internal links
+        self.id = id_
+        self.name = name
+        self.relation = relation
+        self.related_to_id = related_to_id
+
+        # Parent/children used to print a hierarchical tree
+        self.parent_id = None
+        self.children_ids = []
+
+        # Other non parent-child relations stored as (relation_text, id)
+        self.other_relations = []
+
+    def add_child(self, child_id):
+        if child_id not in self.children_ids:
+            self.children_ids.append(child_id)
+
+    def add_other_relation(self, relation_text, other_id):
+        self.other_relations.append((relation_text, other_id))
+
+
+class FamilyTree:
+    """Holds members and provides methods to add members and print the tree."""
+    def __init__(self):
+        self.members = {}    # id -> FamilyMember
+        self.next_id = 1
+
+    def _new_id(self):
+        id_ = self.next_id
+        self.next_id += 1
+        return id_
+
+    def add_member(self, name, relation_index, related_to_id):
+        relation_text, direction = RELATIONS[relation_index]
+        new_id = self._new_id()
+        member = FamilyMember(new_id, name, relation_text, related_to_id)
+        self.members[new_id] = member
+
+        if related_to_id is None:
+            return member
+
+        selected = self.members.get(related_to_id)
+        if selected is None:
+            return member
+
+        if direction == "child_of_selected":
+            member.parent_id = selected.id
+            selected.add_child(member.id)
+        elif direction == "parent_of_selected":
+            selected.parent_id = member.id
+            member.add_child(selected.id)
+        else:
+            # Record neutral relations both ways
+            selected.add_other_relation(member.relation + " of", member.id)
+            member.add_other_relation(member.relation + " of", selected.id)
+
+        return member
+
+    def get_member_list(self):
+        return sorted(self.members.items(), key=lambda kv: kv[0])
+
+    def _print_subtree(self, member_id, indent=0, visited=None):
+        if visited is None:
+            visited = set()
+        if member_id in visited:
+            print(" " * indent + f"- [cycle detected] {self.members[member_id].name}")
+            return
+        visited.add(member_id)
+
+        m = self.members[member_id]
+        print(" " * indent + f"- {m.name} ({m.relation}) [id={m.id}]")
+        for child_id in m.children_ids:
+            self._print_subtree(child_id, indent + 4, visited)
+
+        if m.other_relations:
+            for rel_text, other_id in m.other_relations:
+                other_name = self.members.get(other_id).name if other_id in self.members else "Unknown"
+                print(" " * (indent + 4) + f"* {rel_text} {other_name} [id={other_id}]")
+
+    def _collect_subtree_ids(self, member_id, collected=None):
+        if collected is None:
+            collected = set()
+        if member_id in collected:
+            return collected
+        collected.add(member_id)
+        for child_id in self.members[member_id].children_ids:
+            self._collect_subtree_ids(child_id, collected)
+        return collected
+
+    def print_tree(self):
+        if not self.members:
+            print("(No family members yet.)")
+            return
+
+        roots = [m.id for m in self.members.values() if m.parent_id is None]
+        printed = set()
+        for root_id in roots:
+            self._print_subtree(root_id, indent=0, visited=set())
+            printed.update(self._collect_subtree_ids(root_id))
+
+        remaining = [mid for mid in self.members if mid not in printed]
+        if remaining:
+            print("\nOther members (not in parent-child hierarchy):")
+            for mid in remaining:
+                m = self.members[mid]
+                print(f"- {m.name} ({m.relation}) [id={m.id}]")
+                if m.related_to_id:
+                    rel = self.members.get(m.related_to_id)
+                    if rel:
+                        print(f"    related to: {rel.name} [id={rel.id}]")
+
+
+# --- CLI helpers ---
+def prompt_nonempty(prompt_text):
+    while True:
+        s = input(prompt_text).strip()
+        if s:
+            return s
+        print("Please enter a non-empty value.")
+
+def select_relation():
+    print("\nChoose the relation for this person (enter number):")
+    for i, (name, _) in enumerate(RELATIONS, start=1):
+        print(f"  {i}. {name}")
+    while True:
+        try:
+            choice = int(input("Relation number: ").strip())
+            if 1 <= choice <= len(RELATIONS):
+                return choice - 1
+        except ValueError:
+            pass
+        print("Invalid choice. Enter a number from the list.")
+
+def select_related_person(tree):
+    if not tree.members:
+        print("No existing members. This person will be added as a root entry.")
+        return None
+
+    print("\nSelect whom this person is related to (enter id):")
+    print("  0. None / root (no relation)")
+    members_list = tree.get_member_list()
+    for (mid, member) in members_list:
+        print(f"  {mid}. {member.name} ({member.relation})")
+    while True:
+        try:
+            choice = int(input("Enter id (0 for None): ").strip())
+            if choice == 0:
+                return None
+            if choice in tree.members:
+                return choice
+        except ValueError:
+            pass
+        print("Invalid choice; enter 0 or a valid member id from the list above.")
+
+
+def main():
+    tree = FamilyTree()
+    print("Welcome — build your family tree interactively.")
+    print("For each person, enter a name, pick a relation, and pick whom they're related to.\n")
+
+    while True:
+        name = prompt_nonempty("Enter person's name: ")
+        rel_index = select_relation()
+        related_to_id = select_related_person(tree)
+        member = tree.add_member(name, rel_index, related_to_id)
+        print(f"Added: {member.name} (id={member.id}, relation={member.relation})\n")
+        cont = input("Add another person? (y/n): ").strip().lower()
+        if cont not in ("y", "yes"):
+            break
+
+    print("\n--- Family Tree ---")
+    tree.print_tree()
+    print("\nDone.")
+
+if __name__ == "__main__":
+    main()
